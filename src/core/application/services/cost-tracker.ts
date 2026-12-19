@@ -28,6 +28,7 @@ export interface CostSummary {
 
 export class CostTracker {
   private records: UsageRecord[] = [];
+  private monthSpend?: { start: number; cost: number };
   private budgetLimit: number | undefined;
   private emitter: EventEmitter;
 
@@ -67,10 +68,13 @@ export class CostTracker {
     };
 
     this.records.push(record);
+    if (this.monthSpend && record.timestamp.getTime() >= this.monthSpend.start) {
+      this.monthSpend.cost += cost;
+    }
 
     // Emit cost update event
     this.emitter.emit('cost:updated', {
-      totalSpend: this.getCurrentSpend(),
+      totalSpend: this.getCurrentMonthSpend(),
       budgetLimit: this.budgetLimit,
     });
 
@@ -99,7 +103,11 @@ export class CostTracker {
   getCurrentMonthSpend(): number {
     const now = new Date();
     const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
-    return this.getSpendForPeriod(startOfMonth, now);
+    const start = startOfMonth.getTime();
+    if (this.monthSpend?.start !== start) {
+      this.monthSpend = { start, cost: this.getSpendForPeriod(startOfMonth, now) };
+    }
+    return this.monthSpend.cost;
   }
 
   /**
@@ -107,7 +115,7 @@ export class CostTracker {
    */
   getRemainingBudget(): number | undefined {
     if (!this.budgetLimit) return undefined;
-    return Math.max(0, this.budgetLimit - this.getCurrentSpend());
+    return Math.max(0, this.budgetLimit - this.getCurrentMonthSpend());
   }
 
   /**
@@ -115,7 +123,7 @@ export class CostTracker {
    */
   isBudgetExceeded(): boolean {
     if (!this.budgetLimit) return false;
-    return this.getCurrentSpend() >= this.budgetLimit;
+    return this.getCurrentMonthSpend() >= this.budgetLimit;
   }
 
   /**
@@ -123,7 +131,7 @@ export class CostTracker {
    */
   getBudgetUsagePercent(): number | undefined {
     if (!this.budgetLimit) return undefined;
-    return (this.getCurrentSpend() / this.budgetLimit) * 100;
+    return (this.getCurrentMonthSpend() / this.budgetLimit) * 100;
   }
 
   /**
@@ -167,6 +175,7 @@ export class CostTracker {
    */
   clear(): void {
     this.records = [];
+    this.monthSpend = undefined;
   }
 
   /**
@@ -187,6 +196,7 @@ export class CostTracker {
         r.timestamp = new Date(r.timestamp);
       });
       this.records = imported;
+      this.monthSpend = undefined;
     } catch (error) {
       console.error('Failed to import cost records:', error);
     }

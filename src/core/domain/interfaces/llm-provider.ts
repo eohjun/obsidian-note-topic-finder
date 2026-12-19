@@ -21,6 +21,7 @@ export interface AIProviderResponse {
   success: boolean;
   content: string;
   tokensUsed?: number;
+  usage?: import('obsidian-llm-shared').LLMCompletionResponse['usage'];
   error?: string;
   errorCode?: string;
 }

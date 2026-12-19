@@ -117,7 +117,7 @@ export class SettingsTab extends PluginSettingTab {
       const label = FEATURE_LABELS[feature];
       const currentSettings = this.plugin.settings.ai.featureModels?.[feature];
       const currentProvider = currentSettings?.provider || this.plugin.settings.ai.provider;
-      const currentModel = currentSettings?.model || FEATURE_DEFAULT_MODELS[feature][currentProvider];
+      const currentModel = currentSettings?.model || this.plugin.settings.ai.models[currentProvider];
 
       // Feature heading
       const featureDiv = containerEl.createDiv({ cls: 'feature-model-setting' });
@@ -155,7 +155,7 @@ export class SettingsTab extends PluginSettingTab {
         .addDropdown((dropdown) => {
           for (const model of models) {
             const tierBadge = model.tier === 'premium' ? '⭐' : model.tier === 'standard' ? '●' : '○';
-            const costInfo = `$${model.inputCostPer1M}/$${model.outputCostPer1M}`;
+            const costInfo = `$${model.inputCostPer1M}/$${model.outputCostPer1M} per 1M input/output tokens`;
             dropdown.addOption(model.id, `${tierBadge} ${model.displayName} (${costInfo})`);
           }
           dropdown
@@ -179,7 +179,7 @@ export class SettingsTab extends PluginSettingTab {
 
     new Setting(containerEl)
       .setName('Monthly Budget Limit')
-      .setDesc('Set a spending limit in USD (0 = unlimited)')
+      .setDesc('Pause new requests at this estimated USD spend for the current month. History resets on plugin reload. 0 = unlimited.')
       .addText((text) => {
         text
           .setPlaceholder('e.g., 10.00')

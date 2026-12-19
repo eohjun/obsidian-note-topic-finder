@@ -5,8 +5,8 @@
 
 import { Plugin, Notice, requestUrl } from 'obsidian';
 import type { AIProviderType, AISettings } from './core/domain/interfaces/llm-provider';
-import { AI_PROVIDERS } from './core/domain/constants/model-configs';
-import { isDeprecatedModel, getProviderConfig } from 'obsidian-llm-shared';
+import { AI_PROVIDERS, FEATURE_DEFAULT_MODELS } from './core/domain/constants/model-configs';
+import { isDeprecatedModel, getModelConfig } from 'obsidian-llm-shared';
 import {
   AIService,
   initializeAIService,
@@ -33,20 +33,15 @@ const DEFAULT_SETTINGS: PluginSettings = {
   ai: {
     provider: 'openai',
     apiKeys: {},
-    models: {
-      claude: 'claude-sonnet-4-6',
-      gemini: 'gemini-2.5-flash',
-      openai: 'gpt-5.4-mini',
-      grok: 'grok-4-1-fast',
-    },
+    models: { ...FEATURE_DEFAULT_MODELS['permanent-note'] },
     featureModels: {
       'content-analysis': {
         provider: 'openai',
-        model: 'gpt-5.4-nano',
+        model: FEATURE_DEFAULT_MODELS['content-analysis'].openai,
       },
       'permanent-note': {
         provider: 'openai',
-        model: 'gpt-5.4-mini',
+        model: FEATURE_DEFAULT_MODELS['permanent-note'].openai,
       },
     },
     defaultLanguage: 'auto',
@@ -56,7 +51,7 @@ const DEFAULT_SETTINGS: PluginSettings = {
 };
 
 export default class NoteTopicFinderPlugin extends Plugin {
-  settings!: PluginSettings;
+  declare settings: PluginSettings;
   private aiService!: AIService;
   private costTracker!: CostTracker;
   private jobQueue!: JobQueue;
@@ -346,26 +341,41 @@ export default class NoteTopicFinderPlugin extends Plugin {
   }
 
   public getCurrentSpend(): number {
-    return this.costTracker.getCurrentSpend();
+    return this.costTracker.getCurrentMonthSpend();
   }
 
   async loadSettings(): Promise<void> {
-    this.settings = Object.assign({}, DEFAULT_SETTINGS, await this.loadData());
-    await this.migrateDeprecatedModels();
-  }
+    const data = await this.loadData();
+    const ai: Partial<AISettings> | undefined = data?.ai;
+    this.settings = {
+      ...DEFAULT_SETTINGS,
+      ...data,
+      ai: {
+        ...DEFAULT_SETTINGS.ai,
+        ...ai,
+        apiKeys: { ...ai?.apiKeys },
+        models: { ...DEFAULT_SETTINGS.ai.models, ...ai?.models },
+        // Legacy settings without feature overrides use the user's global provider.
+        featureModels: { ...(ai ? ai.featureModels : DEFAULT_SETTINGS.ai.featureModels) },
+      },
+    };
 
-  private async migrateDeprecatedModels(): Promise<void> {
-    const providers: AIProviderType[] = ['claude', 'openai', 'gemini', 'grok'];
+    const { models, featureModels } = this.settings.ai;
     let migrated = false;
-    for (const provider of providers) {
-      const saved = this.settings.ai.models[provider];
-      if (saved && isDeprecatedModel(saved)) {
-        const fallback = getProviderConfig(provider)?.defaultModel;
-        if (fallback) {
-          console.warn(`[note-topic-finder] Migrated deprecated model ${saved} → ${fallback}`);
-          this.settings.ai.models[provider] = fallback;
-          migrated = true;
-        }
+    const invalid = (model: string, provider: AIProviderType) =>
+      isDeprecatedModel(model) || getModelConfig(model)?.provider !== provider;
+
+    for (const provider of Object.keys(AI_PROVIDERS) as AIProviderType[]) {
+      if (invalid(models[provider], provider)) {
+        models[provider] = AI_PROVIDERS[provider].defaultModel;
+        migrated = true;
+      }
+    }
+    for (const feature of ['content-analysis', 'permanent-note'] as const) {
+      const saved = featureModels[feature];
+      if (saved && AI_PROVIDERS[saved.provider] && invalid(saved.model, saved.provider)) {
+        featureModels[feature] = { ...saved, model: AI_PROVIDERS[saved.provider].defaultModel };
+        migrated = true;
       }
     }
     if (migrated) {

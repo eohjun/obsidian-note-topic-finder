@@ -10,7 +10,6 @@ import {
   AI_PROVIDERS as SHARED_PROVIDERS,
   MODEL_CONFIGS as SHARED_MODELS,
   getModelsByProvider as sharedGetModelsByProvider,
-  getModelConfig as sharedGetModelConfig,
   calculateCost as sharedCalculateCost,
   type ModelConfig as SharedModelConfig,
 } from 'obsidian-llm-shared';
@@ -56,10 +55,9 @@ const TIER_MAP: Record<string, ModelTier> = {
   'gpt-5.4-nano':              'economy',
   // Gemini
   'gemini-3.1-pro-preview':         'premium',
-  'gemini-3.1-flash-lite-preview':  'economy',
+  'gemini-3.1-flash-lite':          'economy',
   'gemini-2.5-pro':                 'premium',
   'gemini-2.5-flash':               'standard',
-  'gemini-2.0-flash':               'economy',
   // Grok
   'grok-4.3':                       'standard',
   'grok-4':                         'premium',
@@ -109,16 +107,16 @@ export const AI_PROVIDERS: Record<AIProviderType, AIProviderConfig> =
  */
 export const FEATURE_DEFAULT_MODELS: Record<FeatureType, Record<AIProviderType, string>> = {
   'content-analysis': {
-    claude: 'claude-haiku-4-5',
-    gemini: 'gemini-3.1-flash-lite-preview',
-    openai: 'gpt-5.4-nano',
+    claude: AI_PROVIDERS.claude.defaultModel,
+    gemini: AI_PROVIDERS.gemini.defaultModel,
+    openai: AI_PROVIDERS.openai.defaultModel,
     grok: 'grok-4-1-fast-non-reasoning',
   },
   'permanent-note': {
     claude: 'claude-sonnet-4-6',
     gemini: 'gemini-2.5-flash',
     openai: 'gpt-5.4-mini',
-    grok: 'grok-4-1-fast',
+    grok: AI_PROVIDERS.grok.defaultModel,
   },
 };
 
@@ -140,14 +138,16 @@ export function calculateCost(
  * Get models for a specific provider (returns extended ModelConfig[]).
  */
 export function getModelsByProvider(provider: AIProviderType): ModelConfig[] {
-  return Object.values(MODEL_CONFIGS).filter((m) => m.provider === provider);
+  return sharedGetModelsByProvider(provider)
+    .filter((model) => !model.deprecated)
+    .map((model) => MODEL_CONFIGS[model.id]);
 }
 
 /**
  * Get model configuration by model ID (searches by .id field).
  */
 export function getModelConfigById(modelId: string): ModelConfig | undefined {
-  return Object.values(MODEL_CONFIGS).find((m) => m.id === modelId);
+  return MODEL_CONFIGS[modelId];
 }
 
 /**

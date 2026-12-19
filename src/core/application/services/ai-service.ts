@@ -13,7 +13,7 @@ import type {
   FeatureType,
 } from '../../domain/interfaces/llm-provider';
 import { BudgetExceededError } from '../../domain/errors/ai-errors';
-import { calculateCost, getModelConfigById } from '../../domain/constants/model-configs';
+import { calculateCost } from '../../domain/constants/model-configs';
 
 export class AIService {
   private providers: Map<AIProviderType, ILLMProvider> = new Map();
@@ -126,17 +126,7 @@ export class AIService {
    * Estimate cost for a response
    */
   estimateCost(inputTokens: number, outputTokens: number): number {
-    const modelId = this.getCurrentModel();
-    const modelConfig = getModelConfigById(modelId);
-    if (!modelConfig) return 0;
-
-    return calculateCost(
-      Object.keys(modelConfig).find(
-        (key) => modelConfig.id === modelId
-      ) || '',
-      inputTokens,
-      outputTokens
-    );
+    return calculateCost(this.getCurrentModel(), inputTokens, outputTokens);
   }
 
   /**

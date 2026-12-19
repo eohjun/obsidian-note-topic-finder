@@ -63,11 +63,21 @@ export class AnalyzeContentUseCase {
 
     // Call LLM
     try {
-      const response = await this.aiService.simpleGenerate(
+      const { provider, model } = this.aiService.getFeatureConfig('content-analysis');
+      const response = await this.aiService.simpleGenerateForFeature(
+        'content-analysis',
         userPrompt,
         systemPrompt,
-        { temperature: 0.3 } // Lower temperature for more consistent output
+        { temperature: 0.3 },
+        this.costTracker?.getCurrentMonthSpend()
       );
+
+      // Usage is incurred even if the generated content fails validation.
+      if (response.usage && (response.usage.inputTokens || response.usage.outputTokens)) {
+        this.costTracker?.trackUsage(
+          provider, model, response.usage.inputTokens, response.usage.outputTokens, 'analyze-content'
+        );
+      }
 
       if (!response.success) {
         return {
@@ -83,17 +93,6 @@ export class AnalyzeContentUseCase {
           success: false,
           error: 'Failed to parse LLM response',
         };
-      }
-
-      // Track cost
-      if (this.costTracker && response.tokensUsed) {
-        this.costTracker.trackUsage(
-          this.aiService.getCurrentProvider()?.id || 'unknown',
-          this.aiService.getCurrentModel(),
-          Math.floor(response.tokensUsed * 0.7), // Rough input estimate
-          Math.floor(response.tokensUsed * 0.3), // Rough output estimate
-          'analyze-content'
-        );
       }
 
       // Create result

@@ -43,12 +43,21 @@ export class SuggestNoteTopicsUseCase {
     const userPrompt = this.buildUserPrompt(analysisResult);
 
     try {
+      const { provider, model } = this.aiService.getFeatureConfig('permanent-note');
       const response = await this.aiService.simpleGenerateForFeature(
         'permanent-note',
         userPrompt,
         systemPrompt,
-        { temperature: 0.5 }
+        { temperature: 0.5 },
+        this.costTracker?.getCurrentMonthSpend()
       );
+
+      // Usage is incurred even if the generated content fails validation.
+      if (response.usage && (response.usage.inputTokens || response.usage.outputTokens)) {
+        this.costTracker?.trackUsage(
+          provider, model, response.usage.inputTokens, response.usage.outputTokens, 'suggest-topics'
+        );
+      }
 
       if (!response.success) {
         return {
@@ -63,18 +72,6 @@ export class SuggestNoteTopicsUseCase {
           success: false,
           error: 'Failed to parse LLM response',
         };
-      }
-
-      // Track cost
-      const { provider: providerType, model } = this.aiService.getFeatureConfig('permanent-note');
-      if (this.costTracker && response.tokensUsed) {
-        this.costTracker.trackUsage(
-          providerType,
-          model,
-          Math.floor(response.tokensUsed * 0.6),
-          Math.floor(response.tokensUsed * 0.4),
-          'suggest-topics'
-        );
       }
 
       return {
