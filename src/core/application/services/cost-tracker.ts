@@ -4,7 +4,7 @@
  */
 
 import { EventEmitter, getEventEmitter } from './event-emitter';
-import { calculateCost } from '../../domain/constants/model-configs';
+import { calculateCost, hasPrice } from '../../domain/constants/model-configs';
 
 export interface UsageRecord {
   id: string;
@@ -13,22 +13,26 @@ export interface UsageRecord {
   model: string;
   inputTokens: number;
   outputTokens: number;
-  cost: number;
+  cost: number | null;
   jobType?: string;
 }
 
 export interface CostSummary {
-  totalCost: number;
+  totalCost: number | null;
   totalInputTokens: number;
   totalOutputTokens: number;
   recordCount: number;
-  byProvider: Record<string, number>;
-  byModel: Record<string, number>;
+  byProvider: Record<string, number | null>;
+  byModel: Record<string, number | null>;
+}
+
+function addCost(sum: number | null, cost: number | null): number | null {
+  return sum === null || cost === null ? null : sum + cost;
 }
 
 export class CostTracker {
   private records: UsageRecord[] = [];
-  private monthSpend?: { start: number; cost: number };
+  private monthSpend?: { start: number; cost: number | null };
   private budgetLimit: number | undefined;
   private emitter: EventEmitter;
 
@@ -54,7 +58,9 @@ export class CostTracker {
     outputTokens: number,
     jobType?: string
   ): UsageRecord {
-    const cost = calculateCost(model, inputTokens, outputTokens);
+    const cost = hasPrice(provider, model) && inputTokens + outputTokens > 0
+      ? calculateCost(model, inputTokens, outputTokens)
+      : null;
 
     const record: UsageRecord = {
       id: `usage_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
@@ -69,7 +75,7 @@ export class CostTracker {
 
     this.records.push(record);
     if (this.monthSpend && record.timestamp.getTime() >= this.monthSpend.start) {
-      this.monthSpend.cost += cost;
+      this.monthSpend.cost = addCost(this.monthSpend.cost, cost);
     }
 
     // Emit cost update event
@@ -84,23 +90,23 @@ export class CostTracker {
   /**
    * Get current total spend
    */
-  getCurrentSpend(): number {
-    return this.records.reduce((sum, r) => sum + r.cost, 0);
+  getCurrentSpend(): number | null {
+    return this.records.reduce<number | null>((sum, r) => addCost(sum, r.cost), 0);
   }
 
   /**
    * Get spend for a specific time period
    */
-  getSpendForPeriod(startDate: Date, endDate: Date): number {
+  getSpendForPeriod(startDate: Date, endDate: Date): number | null {
     return this.records
       .filter((r) => r.timestamp >= startDate && r.timestamp <= endDate)
-      .reduce((sum, r) => sum + r.cost, 0);
+      .reduce<number | null>((sum, r) => addCost(sum, r.cost), 0);
   }
 
   /**
    * Get current month's spend
    */
-  getCurrentMonthSpend(): number {
+  getCurrentMonthSpend(): number | null {
     const now = new Date();
     const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
     const start = startOfMonth.getTime();
@@ -115,7 +121,8 @@ export class CostTracker {
    */
   getRemainingBudget(): number | undefined {
     if (!this.budgetLimit) return undefined;
-    return Math.max(0, this.budgetLimit - this.getCurrentMonthSpend());
+    const spend = this.getCurrentMonthSpend();
+    return spend === null ? undefined : Math.max(0, this.budgetLimit - spend);
   }
 
   /**
@@ -123,7 +130,8 @@ export class CostTracker {
    */
   isBudgetExceeded(): boolean {
     if (!this.budgetLimit) return false;
-    return this.getCurrentMonthSpend() >= this.budgetLimit;
+    const spend = this.getCurrentMonthSpend();
+    return spend === null || spend >= this.budgetLimit;
   }
 
   /**
@@ -131,7 +139,8 @@ export class CostTracker {
    */
   getBudgetUsagePercent(): number | undefined {
     if (!this.budgetLimit) return undefined;
-    return (this.getCurrentMonthSpend() / this.budgetLimit) * 100;
+    const spend = this.getCurrentMonthSpend();
+    return spend === null ? undefined : (spend / this.budgetLimit) * 100;
   }
 
   /**
@@ -148,14 +157,14 @@ export class CostTracker {
    * Get cost summary
    */
   getSummary(): CostSummary {
-    const byProvider: Record<string, number> = {};
-    const byModel: Record<string, number> = {};
+    const byProvider: Record<string, number | null> = Object.create(null);
+    const byModel: Record<string, number | null> = Object.create(null);
     let totalInputTokens = 0;
     let totalOutputTokens = 0;
 
     for (const record of this.records) {
-      byProvider[record.provider] = (byProvider[record.provider] || 0) + record.cost;
-      byModel[record.model] = (byModel[record.model] || 0) + record.cost;
+      byProvider[record.provider] = addCost(byProvider[record.provider] === undefined ? 0 : byProvider[record.provider], record.cost);
+      byModel[record.model] = addCost(byModel[record.model] === undefined ? 0 : byModel[record.model], record.cost);
       totalInputTokens += record.inputTokens;
       totalOutputTokens += record.outputTokens;
     }

@@ -158,6 +158,9 @@ export class SettingsTab extends PluginSettingTab {
             const costInfo = `$${model.inputCostPer1M}/$${model.outputCostPer1M} per 1M input/output tokens`;
             dropdown.addOption(model.id, `${tierBadge} ${model.displayName} (${costInfo})`);
           }
+          if (!models.some((model) => model.id === currentModel)) {
+            dropdown.addOption(currentModel, currentModel + ' (custom, price unknown)');
+          }
           dropdown
             .setValue(currentModel)
             .onChange(async (value) => {
@@ -198,7 +201,9 @@ export class SettingsTab extends PluginSettingTab {
     const currentSpend = this.plugin.getCurrentSpend();
     const budgetLimit = this.plugin.settings.ai.budgetLimit;
 
-    if (budgetLimit && budgetLimit > 0) {
+    if (currentSpend === null) {
+      containerEl.createEl('p', { text: 'Spend unknown. Some requests have no price or token counts.' });
+    } else if (budgetLimit && budgetLimit > 0) {
       const percentage = (currentSpend / budgetLimit) * 100;
       const statusText = `Current: $${currentSpend.toFixed(4)} / $${budgetLimit.toFixed(2)} (${percentage.toFixed(1)}%)`;
       containerEl.createEl('p', {

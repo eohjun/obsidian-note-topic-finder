@@ -1,8 +1,4 @@
-/**
- * Grok Provider — 공유 빌더/파서 사용
- *
- * 추가: Reasoning 모델 지원 (grok-4-1-fast)
- */
+/** Grok requests use the shared chat completions contract. */
 
 import { BaseProvider } from './base-provider';
 import type {
@@ -38,6 +34,7 @@ export class GrokProvider extends BaseProvider {
     try {
       const model = options?.model || this.config.defaultModel;
       const body = buildGrokBody(messages, model, {
+        reasoningEffort: options?.reasoningEffort,
         maxTokens: options?.maxTokens,
         temperature: options?.temperature,
       });
@@ -51,7 +48,7 @@ export class GrokProvider extends BaseProvider {
 
       const result = parseGrokResponse(json);
       if (!result.success) {
-        return { success: false, content: '', error: result.error, errorCode: 'API_ERROR' };
+        return { success: false, content: '', error: result.error, errorCode: 'API_ERROR', usage: result.usage, tokensUsed: result.usage.totalTokens };
       }
 
       return {

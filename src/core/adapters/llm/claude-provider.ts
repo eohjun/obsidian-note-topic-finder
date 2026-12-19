@@ -52,7 +52,7 @@ export class ClaudeProvider extends BaseProvider {
 
       const result = parseAnthropicResponse(json);
       if (!result.success) {
-        return { success: false, content: '', error: result.error, errorCode: 'API_ERROR' };
+        return { success: false, content: '', error: result.error, errorCode: 'API_ERROR', usage: result.usage, tokensUsed: result.usage.totalTokens };
       }
 
       return {

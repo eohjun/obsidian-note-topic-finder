@@ -11,6 +11,8 @@ import {
   MODEL_CONFIGS as SHARED_MODELS,
   getModelsByProvider as sharedGetModelsByProvider,
   calculateCost as sharedCalculateCost,
+  getModelConfig,
+  migrateModelId,
   type ModelConfig as SharedModelConfig,
 } from 'obsidian-llm-shared';
 
@@ -33,7 +35,6 @@ export type ModelTier = 'economy' | 'standard' | 'premium';
 export interface ModelConfig extends SharedModelConfig {
   tier: ModelTier;
   maxInputTokens: number;
-  maxOutputTokens: number;
   supportsVision: boolean;
   supportsStreaming: boolean;
 }
@@ -41,28 +42,19 @@ export interface ModelConfig extends SharedModelConfig {
 // ─── Tier assignment map (shared models → plugin tiers) ─────────────────
 
 const TIER_MAP: Record<string, ModelTier> = {
-  // Claude
-  'claude-opus-4-7':           'premium',
-  'claude-opus-4-6':           'premium',
-  'claude-sonnet-4-6':         'standard',
-  'claude-haiku-4-5':          'economy',
-  // OpenAI
-  'gpt-5.5':                   'premium',
-  'gpt-5.5-pro':               'premium',
-  'gpt-5.4':                   'premium',
-  'gpt-5.4-pro':               'premium',
-  'gpt-5.4-mini':              'standard',
-  'gpt-5.4-nano':              'economy',
-  // Gemini
-  'gemini-3.1-pro-preview':         'premium',
-  'gemini-3.1-flash-lite':          'economy',
-  'gemini-2.5-pro':                 'premium',
-  'gemini-2.5-flash':               'standard',
-  // Grok
-  'grok-4.3':                       'standard',
-  'grok-4':                         'premium',
-  'grok-4-1-fast':                  'standard',
-  'grok-4-1-fast-non-reasoning':    'economy',
+  'claude-opus-5-5': 'premium',
+  'claude-sonnet-5-5': 'standard',
+  'claude-haiku-5-5': 'economy',
+  'gpt-6.3-astra': 'premium',
+  'gpt-6.2-sol': 'premium',
+  'gpt-6.1-terra': 'standard',
+  'gpt-6-luna': 'economy',
+  'gemini-4-carbon': 'premium',
+  'gemini-4-neon': 'premium',
+  'gemini-helium': 'premium',
+  'gemini-3.5-flash-lite': 'economy',
+  'grok-4.7': 'premium',
+  'grok-4.3': 'standard',
 };
 
 function inferTier(model: SharedModelConfig): ModelTier {
@@ -75,8 +67,7 @@ function inferTier(model: SharedModelConfig): ModelTier {
 
 /**
  * Build extended MODEL_CONFIGS from shared models.
- * Maps contextWindow → maxInputTokens, defaultCompletionTokens → maxOutputTokens,
- * and adds tier / vision / streaming flags.
+ * Keep shared hard limits distinct from the reasoning budget floor.
  */
 function buildExtendedConfigs(): Record<string, ModelConfig> {
   const result: Record<string, ModelConfig> = {};
@@ -84,8 +75,7 @@ function buildExtendedConfigs(): Record<string, ModelConfig> {
     result[key] = {
       ...shared,
       tier: inferTier(shared),
-      maxInputTokens: shared.contextWindow,
-      maxOutputTokens: shared.defaultCompletionTokens,
+      maxInputTokens: shared.maxInputTokens ?? shared.contextWindow,
       supportsVision: true,   // all current models support vision
       supportsStreaming: true, // all current models support streaming
     };
@@ -105,20 +95,21 @@ export const AI_PROVIDERS: Record<AIProviderType, AIProviderConfig> =
 /**
  * Default models per feature
  */
-export const FEATURE_DEFAULT_MODELS: Record<FeatureType, Record<AIProviderType, string>> = {
-  'content-analysis': {
-    claude: AI_PROVIDERS.claude.defaultModel,
-    gemini: AI_PROVIDERS.gemini.defaultModel,
-    openai: AI_PROVIDERS.openai.defaultModel,
-    grok: 'grok-4-1-fast-non-reasoning',
-  },
-  'permanent-note': {
-    claude: 'claude-sonnet-4-6',
-    gemini: 'gemini-2.5-flash',
-    openai: 'gpt-5.4-mini',
-    grok: AI_PROVIDERS.grok.defaultModel,
-  },
+const defaults = {
+  claude: AI_PROVIDERS.claude.defaultModel,
+  gemini: AI_PROVIDERS.gemini.defaultModel,
+  openai: AI_PROVIDERS.openai.defaultModel,
+  grok: AI_PROVIDERS.grok.defaultModel,
 };
+
+export const FEATURE_DEFAULT_MODELS: Record<FeatureType, Record<AIProviderType, string>> = {
+  'content-analysis': { ...defaults },
+  'permanent-note': { ...defaults },
+};
+
+export function hasPrice(provider: string, model: string): boolean {
+  return getModelConfig(migrateModelId(provider, model))?.provider === provider;
+}
 
 // ─── Functions ──────────────────────────────────────────────────────────
 
@@ -147,7 +138,7 @@ export function getModelsByProvider(provider: AIProviderType): ModelConfig[] {
  * Get model configuration by model ID (searches by .id field).
  */
 export function getModelConfigById(modelId: string): ModelConfig | undefined {
-  return MODEL_CONFIGS[modelId];
+  return getModelConfig(modelId) ? MODEL_CONFIGS[modelId] : undefined;
 }
 
 /**

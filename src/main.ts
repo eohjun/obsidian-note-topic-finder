@@ -6,7 +6,7 @@
 import { Plugin, Notice, requestUrl } from 'obsidian';
 import type { AIProviderType, AISettings } from './core/domain/interfaces/llm-provider';
 import { AI_PROVIDERS, FEATURE_DEFAULT_MODELS } from './core/domain/constants/model-configs';
-import { isDeprecatedModel, getModelConfig } from 'obsidian-llm-shared';
+import { migrateModelSelection } from 'obsidian-llm-shared';
 import {
   AIService,
   initializeAIService,
@@ -101,7 +101,7 @@ export default class NoteTopicFinderPlugin extends Plugin {
     });
 
     emitter.on('cost:updated', ({ totalSpend, budgetLimit }) => {
-      if (budgetLimit && totalSpend >= budgetLimit * 0.9) {
+      if (totalSpend !== null && budgetLimit && totalSpend >= budgetLimit * 0.9) {
         new Notice(`Warning: Budget usage at ${((totalSpend / budgetLimit) * 100).toFixed(0)}%`);
       }
     });
@@ -340,7 +340,7 @@ export default class NoteTopicFinderPlugin extends Plugin {
     }
   }
 
-  public getCurrentSpend(): number {
+  public getCurrentSpend(): number | null {
     return this.costTracker.getCurrentMonthSpend();
   }
 
@@ -360,27 +360,37 @@ export default class NoteTopicFinderPlugin extends Plugin {
       },
     };
 
-    const { models, featureModels } = this.settings.ai;
+    if (!ai) return;
+    const settings = this.settings.ai;
+    const updated = { ...ai };
     let migrated = false;
-    const invalid = (model: string, provider: AIProviderType) =>
-      isDeprecatedModel(model) || getModelConfig(model)?.provider !== provider;
-
     for (const provider of Object.keys(AI_PROVIDERS) as AIProviderType[]) {
-      if (invalid(models[provider], provider)) {
-        models[provider] = AI_PROVIDERS[provider].defaultModel;
-        migrated = true;
+      const saved = ai.models?.[provider];
+      if (!saved) {
+        settings.models[provider] = AI_PROVIDERS[provider].defaultModel;
+        continue;
       }
+      const selection = migrateModelSelection(provider, saved);
+      if (selection.model === saved) continue;
+      settings.models[provider] = selection.model;
+      updated.models = { ...updated.models!, [provider]: selection.model };
+      if (selection.reasoningEffort) {
+        updated.grokReasoningEffort = settings.grokReasoningEffort = selection.reasoningEffort;
+      }
+      migrated = true;
     }
     for (const feature of ['content-analysis', 'permanent-note'] as const) {
-      const saved = featureModels[feature];
-      if (saved && AI_PROVIDERS[saved.provider] && invalid(saved.model, saved.provider)) {
-        featureModels[feature] = { ...saved, model: AI_PROVIDERS[saved.provider].defaultModel };
-        migrated = true;
-      }
+      const saved = ai.featureModels?.[feature];
+      if (!saved || !AI_PROVIDERS[saved.provider]) continue;
+      const selection = migrateModelSelection(saved.provider,
+        saved.model || AI_PROVIDERS[saved.provider].defaultModel);
+      if (selection.model === saved.model) continue;
+      const next = { ...saved, ...selection };
+      settings.featureModels[feature] = next;
+      updated.featureModels = { ...updated.featureModels, [feature]: next };
+      migrated = true;
     }
-    if (migrated) {
-      await this.saveData(this.settings);
-    }
+    if (migrated) await this.saveData({ ...data, ai: updated });
   }
 
   async saveSettings(): Promise<void> {

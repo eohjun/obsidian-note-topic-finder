@@ -1,6 +1,6 @@
 {
 	"name": "obsidian-note-topic-finder",
-	"version": "0.4.35",
+	"version": "0.4.36",
 	"description": "Analyze content and discover permanent note topics from URLs, text, and vault notes",
 	"main": "main.js",
 	"scripts": {
@@ -26,6 +26,6 @@
 		"typescript": "^7.1.2"
 	},
 	"dependencies": {
-		"obsidian-llm-shared": "github:eohjun/obsidian-llm-shared#v1.4.1"
+		"obsidian-llm-shared": "github:eohjun/obsidian-llm-shared#v1.5.0"
 	}
 }

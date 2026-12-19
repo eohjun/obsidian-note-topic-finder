@@ -73,7 +73,7 @@ export class AnalyzeContentUseCase {
       );
 
       // Usage is incurred even if the generated content fails validation.
-      if (response.usage && (response.usage.inputTokens || response.usage.outputTokens)) {
+      if (response.usage && (response.success || response.usage.totalTokens)) {
         this.costTracker?.trackUsage(
           provider, model, response.usage.inputTokens, response.usage.outputTokens, 'analyze-content'
         );

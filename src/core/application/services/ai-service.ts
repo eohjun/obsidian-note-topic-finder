@@ -11,9 +11,10 @@ import type {
   AIProviderResponse,
   AISettings,
   FeatureType,
+  FeatureModelSettings,
 } from '../../domain/interfaces/llm-provider';
 import { BudgetExceededError } from '../../domain/errors/ai-errors';
-import { calculateCost } from '../../domain/constants/model-configs';
+import { calculateCost, hasPrice } from '../../domain/constants/model-configs';
 
 export class AIService {
   private providers: Map<AIProviderType, ILLMProvider> = new Map();
@@ -74,7 +75,7 @@ export class AIService {
   async generateText(
     messages: AIMessage[],
     options?: AIRequestOptions,
-    currentSpend?: number
+    currentSpend?: number | null
   ): Promise<AIProviderResponse> {
     const provider = this.getCurrentProvider();
     const apiKey = this.getCurrentApiKey();
@@ -86,23 +87,32 @@ export class AIService {
       return { success: false, content: '', error: 'No API key configured' };
     }
 
-    // Check budget before making request
-    if (this.settings.budgetLimit && currentSpend !== undefined) {
-      if (currentSpend >= this.settings.budgetLimit) {
-        throw new BudgetExceededError(
-          'Budget limit exceeded',
-          currentSpend,
-          this.settings.budgetLimit
-        );
+    const mergedOptions = this.requestOptions(provider.id, this.getCurrentModel(), this.settings.grokReasoningEffort, options, currentSpend);
+    return provider.generateText(messages, apiKey, mergedOptions);
+  }
+
+  private requestOptions(
+    provider: AIProviderType,
+    model: string,
+    effort: 'none' | undefined,
+    options?: AIRequestOptions,
+    currentSpend?: number | null,
+  ): AIRequestOptions {
+    const selected = options?.model || model;
+    const limit = this.settings.budgetLimit;
+    if (limit && limit > 0) {
+      if (!hasPrice(provider, selected) || currentSpend == null) {
+        throw new Error('Budget cannot be checked because model pricing or usage is unknown.');
+      }
+      if (currentSpend >= limit) {
+        throw new BudgetExceededError('Budget limit exceeded', currentSpend, limit);
       }
     }
-
-    const mergedOptions: AIRequestOptions = {
-      model: this.settings.models[this.settings.provider],
+    return {
       ...options,
+      model: selected,
+      reasoningEffort: options?.reasoningEffort ?? (provider === 'grok' && selected === model ? effort : undefined),
     };
-
-    return provider.generateText(messages, apiKey, mergedOptions);
   }
 
   /**
@@ -112,7 +122,7 @@ export class AIService {
     userPrompt: string,
     systemPrompt?: string,
     options?: AIRequestOptions,
-    currentSpend?: number
+    currentSpend?: number | null
   ): Promise<AIProviderResponse> {
     const messages: AIMessage[] = [];
     if (systemPrompt) {
@@ -125,25 +135,28 @@ export class AIService {
   /**
    * Estimate cost for a response
    */
-  estimateCost(inputTokens: number, outputTokens: number): number {
+  estimateCost(inputTokens: number, outputTokens: number): number | null {
+    if (!hasPrice(this.settings.provider, this.getCurrentModel())) return null;
     return calculateCost(this.getCurrentModel(), inputTokens, outputTokens);
   }
 
   /**
    * Get feature-specific provider and model
    */
-  getFeatureConfig(feature: FeatureType): { provider: AIProviderType; model: string } {
+  getFeatureConfig(feature: FeatureType): FeatureModelSettings {
     const featureSettings = this.settings.featureModels?.[feature];
     if (featureSettings) {
       return {
         provider: featureSettings.provider,
         model: featureSettings.model,
+        reasoningEffort: featureSettings.reasoningEffort,
       };
     }
     // Fallback to default provider/model
     return {
       provider: this.settings.provider,
-      model: this.settings.models[this.settings.provider],
+      model: this.getCurrentModel(),
+      reasoningEffort: this.settings.provider === 'grok' ? this.settings.grokReasoningEffort : undefined,
     };
   }
 
@@ -154,9 +167,9 @@ export class AIService {
     feature: FeatureType,
     messages: AIMessage[],
     options?: AIRequestOptions,
-    currentSpend?: number
+    currentSpend?: number | null
   ): Promise<AIProviderResponse> {
-    const { provider: providerType, model } = this.getFeatureConfig(feature);
+    const { provider: providerType, model, reasoningEffort } = this.getFeatureConfig(feature);
     const provider = this.providers.get(providerType);
     const apiKey = this.settings.apiKeys[providerType];
 
@@ -167,22 +180,7 @@ export class AIService {
       return { success: false, content: '', error: `No API key configured for ${providerType}` };
     }
 
-    // Check budget before making request
-    if (this.settings.budgetLimit && currentSpend !== undefined) {
-      if (currentSpend >= this.settings.budgetLimit) {
-        throw new BudgetExceededError(
-          'Budget limit exceeded',
-          currentSpend,
-          this.settings.budgetLimit
-        );
-      }
-    }
-
-    const mergedOptions: AIRequestOptions = {
-      model,
-      ...options,
-    };
-
+    const mergedOptions = this.requestOptions(provider.id, model, reasoningEffort, options, currentSpend);
     return provider.generateText(messages, apiKey, mergedOptions);
   }
 
@@ -194,7 +192,7 @@ export class AIService {
     userPrompt: string,
     systemPrompt?: string,
     options?: AIRequestOptions,
-    currentSpend?: number
+    currentSpend?: number | null
   ): Promise<AIProviderResponse> {
     const messages: AIMessage[] = [];
     if (systemPrompt) {

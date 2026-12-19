@@ -12,6 +12,7 @@ export interface AIMessage {
 
 export interface AIRequestOptions {
   model?: string;
+  reasoningEffort?: 'none';
   temperature?: number;
   maxTokens?: number;
   stream?: boolean;
@@ -67,6 +68,7 @@ export type FeatureType = 'content-analysis' | 'permanent-note';
 export interface FeatureModelSettings {
   provider: AIProviderType;
   model: string;
+  reasoningEffort?: 'none';
 }
 
 /**
@@ -76,6 +78,7 @@ export interface AISettings {
   provider: AIProviderType;
   apiKeys: Partial<Record<AIProviderType, string>>;
   models: Record<AIProviderType, string>;
+  grokReasoningEffort?: 'none';
   featureModels: Partial<Record<FeatureType, FeatureModelSettings>>;
   defaultLanguage: string;
   budgetLimit?: number;

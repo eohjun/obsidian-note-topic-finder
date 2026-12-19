@@ -17,7 +17,7 @@ export interface PluginEvents {
   'queue:empty': void;
   'queue:paused': void;
   'queue:resumed': void;
-  'cost:updated': { totalSpend: number; budgetLimit?: number };
+  'cost:updated': { totalSpend: number | null; budgetLimit?: number };
   'analysis:completed': { jobId: string; resultId: string };
 }
 
