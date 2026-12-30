@@ -265,3 +265,172 @@ test('refused generation still accounts for Grok reasoning and long input prices
   assert.equal(costs.getCurrentMonthSpend(), 0.5005);
   assert.equal(api.calculateCost('gpt-5.4-mini', 300000, 100), 0.60075);
 });
+
+function plannedFixture() {
+  class TFile {
+    constructor(name) {
+      this.path = '04_Zettelkasten/' + name + '.md';
+      this.basename = name;
+      this.extension = 'md';
+    }
+  }
+  const notices = [], dialogs = [], calls = [];
+  const api = load(`
+    export { default as Plugin } from './src/main';
+    export * from './src/planned-note';
+    export * from './src/core/application';
+    export * from './src/core/adapters/llm';
+  `, {
+    TFile, Plugin: class {}, PluginSettingTab: class {}, ItemView: class {},
+    Notice: class { constructor(text) { notices.push(text); } },
+    Modal: class {
+      constructor(app) { this.app = app; }
+      open() { dialogs.push(this); }
+      close() { this.onClose(); }
+    },
+    requestUrl: async req => {
+      calls.push(JSON.parse(req.body));
+      return { json: { choices: [{ message: { content: state.reply }, finish_reason: 'stop' }],
+        usage: { prompt_tokens: 10, completion_tokens: 5 } } };
+    },
+  });
+  const file = new TFile('한 글 &+%');
+  const files = [file, new TFile('Peer'), new TFile('202601020304 Taken')];
+  const header = '---\ninternal: PRIVATE_FIELD\n---\n';
+  const state = {
+    text: header + '[[Peer]] [[First (신규)]] [[둘째 (신규)|alias]] [[둘째]] (신규) [[Taken (신규)]] [[../Outside (신규)]]',
+    writes: 0, processes: 0, active: null,
+    reply: JSON.stringify({ topic: 'Question', points: ['One', 'Two'], tags: ['concept/example', 'bad tag'],
+      connections: [{ index: 0, reason: 'Source' }, { index: 1, reason: 'Peer' }, { index: 9, reason: 'Invented' }] }),
+  };
+  const vault = {
+    getName: () => 'secondbrain',
+    getAbstractFileByPath: path => files.find(f => f.path === path),
+    getMarkdownFiles: () => files,
+    read: async f => { assert.equal(f, file); return state.text; },
+    create: async (path, text) => {
+      assert(!vault.getAbstractFileByPath(path));
+      state.writes++;
+      state.created = text;
+      const note = new TFile(path.split('/').pop().slice(0, -3));
+      files.push(note);
+      return note;
+    },
+    process: async (f, update) => {
+      assert.equal(f, file);
+      state.processes++;
+      state.text = update(state.text);
+    },
+  };
+  const app = { vault, metadataCache: {
+    getFirstLinkpathDest: name => files.find(f => f.basename === name),
+    getFileCache: () => ({
+      frontmatterPosition: { end: { offset: header.length } },
+      links: [...state.text.matchAll(/\[\[([^\]]+)\]\]/g)].map(m => ({
+        original: m[0], link: m[1].split('|')[0],
+        position: { start: { offset: m.index }, end: { offset: m.index + m[0].length } },
+      })),
+    }),
+  }, workspace: {
+    getLeaf: () => ({ openFile: async f => { state.active = f; } }),
+    getActiveFile: () => state.active,
+    onLayoutReady: ready => { state.ready = ready; },
+    on: (name, handler) => { state.switch = handler; },
+  } };
+  const plugin = Object.assign(new api.Plugin(), {
+    app, loadData: async () => null, registerEvent() {}, registerView() {}, registerCommands() {},
+    addSettingTab() {}, setupRibbonIcon() {},
+    registerObsidianProtocolHandler(name, handler) { state.name = name; state.handle = handler; },
+  });
+  return { api, app, file, files, TFile, state, plugin, calls, dialogs, notices };
+}
+
+test('the exact dashboard URI waits for layout and opens one read-only choice window', async () => {
+  const { api, app, file, plugin, state, calls, dialogs } = plannedFixture();
+  const uri = new URL('obsidian://topic-plan?vault=secondbrain&note=04_Zettelkasten%2F%ED%95%9C%20%EA%B8%80%20%26%2B%25.md');
+  const params = { action: uri.host, ...Object.fromEntries(uri.searchParams) };
+  const loading = plugin.onload();
+  assert.equal(state.name, uri.host);
+  const first = state.handle(params);
+  await loading;
+  assert.equal(state.active, null);
+  state.ready();
+  await Promise.all([first, state.handle(params)]);
+  assert.equal(dialogs.length, 1);
+  assert.equal(state.active, file);
+  assert.deepEqual(dialogs[0].source.plans.map(p => p.title), ['First', '둘째']);
+  assert.equal(dialogs[0].source.plans[1].markers.length, 2);
+  state.switch(null);
+  assert.equal(plugin.plan, undefined);
+  for (const bad of [{ vault: 'investment' }, { path: 'other' }, { note: '../x.md' },
+    { note: '04_Zettelkasten/../x.md' }, { note: '04_Zettelkasten/absent.md' }]) {
+    await state.handle({ ...params, ...bad });
+  }
+  delete params.vault;
+  assert.equal(api.plannedSource(app, params), file);
+  app.vault.getName = () => 'basement';
+  await state.handle(params);
+  assert.deepEqual([dialogs.length, calls.length, state.writes, state.processes], [1, 0, 0, 0]);
+});
+
+test('one paid attempt per explicit suggestion, with validated connections and no automatic writes', async () => {
+  const { api, app, file, state, plugin, calls } = plannedFixture();
+  await plugin.onload();
+  const source = await api.readSource(app, file);
+  const plan = source.plans[1];
+  const ask = () => api.suggest(plugin.aiService, plugin.costTracker, source, plan);
+  assert.match(await ask(), /API key/);
+  assert.equal(calls.length, 0);
+  plugin.settings.ai.apiKeys.openai = 'fixture';
+  const valid = state.reply;
+  state.reply = 'bad output';
+  assert.match(await ask(), /Incomplete/);
+  assert.equal(calls.length, 1);
+  state.reply = valid;
+  const draft = await ask();
+  assert.deepEqual([calls.length, state.writes, state.processes], [2, 0, 0]);
+  assert.equal(plugin.costTracker.getSummary().totalInputTokens, 20);
+  assert.doesNotMatch(JSON.stringify(calls), /PRIVATE_FIELD/);
+  assert.deepEqual(draft.connections.map(c => c.reason), ['Source', 'Peer']);
+  assert.deepEqual(draft.tags, ['concept/example']);
+  const original = state.text;
+  const created = await api.createPlanned(app, source, plan, draft, () => true);
+  assert.match(created.basename, /^\d{12}(?:\d{2})? 둘째$/);
+  const id = created.basename.split(' ')[0];
+  assert(state.created.startsWith('---\nid: ' + id + '\ncreated: '));
+  assert.match(state.created, /type: permanent\nstatus: refined\ntags: \["concept\/example"\]/);
+  assert.match(state.created, /AI 작성 제안 · 초안/);
+  assert.match(state.created, /\[\[04_Zettelkasten\/Peer\]\] • 관련 개념 — Peer/);
+  assert.doesNotMatch(state.created, /Invented|PRIVATE_FIELD/);
+  assert.equal(state.text, original.replace('둘째 (신규)|alias', created.basename + '|alias')
+    .replace('[[둘째]] (신규)', '[[' + created.basename + ']]'));
+  await assert.rejects(api.createPlanned(app, source, plan, draft, () => true));
+  assert.deepEqual([calls.length, state.writes, state.processes], [2, 1, 1]);
+});
+
+test('reject stale plans and collisions, preserve concurrent edits after creation', async () => {
+  const { api, app, file, files, TFile, state, notices } = plannedFixture();
+  const source = await api.readSource(app, file);
+  const draft = { topic: 'Question', points: ['Point'], tags: ['concept/test'],
+    connections: [{ file, path: file.path, reason: 'Reason' }] };
+  const create = (active = true) => api.createPlanned(app, source, source.plans[0], draft, () => active);
+  await assert.rejects(create(false));
+  files.push(new TFile('202601010001 FIRST'));
+  await assert.rejects(create());
+  files.pop();
+  state.text = 'No plans';
+  await assert.rejects(create());
+  state.text = source.text;
+  files[0] = new TFile(file.basename);
+  await assert.rejects(create());
+  files[0] = file;
+  assert.equal(state.writes, 0);
+  const process = app.vault.process;
+  app.vault.process = (...args) => { state.text = 'Concurrent edit'; return process(...args); };
+  await create();
+  assert.equal(state.text, 'Concurrent edit');
+  assert.deepEqual([state.writes, state.processes], [1, 1]);
+  assert.match(notices.at(-1), /새 노트는 만들었지만/);
+  await assert.rejects(create());
+  assert.equal(state.writes, 1);
+});

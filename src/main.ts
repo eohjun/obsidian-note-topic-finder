@@ -3,7 +3,9 @@
  * Main entry point
  */
 
-import { Plugin, Notice, requestUrl } from 'obsidian';
+import { plannedSource, readSource } from './planned-note';
+import { PlanModal } from './views/plan-modal';
+import { Plugin, Notice, requestUrl, type ObsidianProtocolData } from 'obsidian';
 import type { AIProviderType, AISettings } from './core/domain/interfaces/llm-provider';
 import { AI_PROVIDERS, FEATURE_DEFAULT_MODELS } from './core/domain/constants/model-configs';
 import { migrateModelSelection } from 'obsidian-llm-shared';
@@ -57,21 +59,65 @@ export default class NoteTopicFinderPlugin extends Plugin {
   private jobQueue!: JobQueue;
   private analysisView: AnalysisView | null = null;
 
+  private plan?: PlanModal;
+  private openingPlan = false;
+  private stopped = false;
+
   async onload(): Promise<void> {
+    let ready!: () => void;
+    const layout = new Promise<void>(resolve => { ready = resolve; });
+    this.registerObsidianProtocolHandler('topic-plan', async params => {
+      await layout;
+      if (!this.stopped) await this.openPlan(params);
+    });
     await this.loadSettings();
     this.initializeServices();
     this.registerViews();
     this.registerCommands();
     this.addSettingTab(new SettingsTab(this.app, this));
     this.setupRibbonIcon();
+    this.registerEvent(this.app.workspace.on('file-open', file => {
+      if (this.plan && this.plan.source.file !== file) this.plan.close();
+    }));
+    this.app.workspace.onLayoutReady(ready);
 
     console.log('Note Topic Finder loaded');
   }
 
   async onunload(): Promise<void> {
+    this.stopped = true;
+    this.plan?.close();
     resetAIService();
     resetEventEmitter();
     console.log('Note Topic Finder unloaded');
+  }
+
+  private async openPlan(params: ObsidianProtocolData): Promise<void> {
+    const file = plannedSource(this.app, params);
+    if (!file) {
+      new Notice('secondbrain의 작성 계획 노트를 확인하세요.');
+      return;
+    }
+    if (this.openingPlan || this.plan?.source.file === file) return;
+    this.plan?.close();
+    this.openingPlan = true;
+    try {
+      const { workspace } = this.app;
+      await workspace.getLeaf().openFile(file);
+      const source = await readSource(this.app, file);
+      if (this.stopped) return;
+      if (workspace.getActiveFile() !== file || plannedSource(this.app, params) !== file) throw Error();
+      if (!source.plans.length) {
+        new Notice('새로 만들 수 있는 본문 (신규) 링크가 없습니다. 같은 제목의 노트와 표식을 확인하세요.');
+        return;
+      }
+      this.plan = new PlanModal(this.app, source, this.aiService, this.costTracker, () => { this.plan = undefined; });
+      this.plan.open();
+    } catch {
+      new Notice('작성 계획을 열지 못했습니다. 대시보드에서 다시 시도하세요.');
+    } finally {
+      this.openingPlan = false;
+    }
   }
 
   private initializeServices(): void {
