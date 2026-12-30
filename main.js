@@ -137,7 +137,7 @@ function permanent(id, name, draft) {
     "id: " + id,
     "created: '" + created + "'",
     "type: permanent",
-    "status: refined",
+    "status: draft",
     "tags: " + JSON.stringify(draft.tags),
     "---",
     "# " + name,

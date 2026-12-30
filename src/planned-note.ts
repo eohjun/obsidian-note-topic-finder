@@ -128,7 +128,7 @@ function permanent(id: string, name: string, draft: Draft): string {
   const links = draft.connections.map(({ path, reason }) =>
     '- [[' + path.slice(0, -3) + ']] • 관련 개념 — ' + prose(reason));
   return [
-    '---', 'id: ' + id, "created: '" + created + "'", 'type: permanent', 'status: refined',
+    '---', 'id: ' + id, "created: '" + created + "'", 'type: permanent', 'status: draft',
     'tags: ' + JSON.stringify(draft.tags), '---', '# ' + name, '',
     '> [!info] AI 작성 제안 · 초안', '> ' + prose(draft.topic),
     ...draft.points.map(point => '> - ' + prose(point)), '',

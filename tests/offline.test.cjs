@@ -398,7 +398,7 @@ test('one paid attempt per explicit suggestion, with validated connections and n
   assert.match(created.basename, /^\d{12}(?:\d{2})? 둘째$/);
   const id = created.basename.split(' ')[0];
   assert(state.created.startsWith('---\nid: ' + id + '\ncreated: '));
-  assert.match(state.created, /type: permanent\nstatus: refined\ntags: \["concept\/example"\]/);
+  assert.match(state.created, /type: permanent\nstatus: draft\ntags: \["concept\/example"\]/);
   assert.match(state.created, /AI 작성 제안 · 초안/);
   assert.match(state.created, /\[\[04_Zettelkasten\/Peer\]\] • 관련 개념 — Peer/);
   assert.doesNotMatch(state.created, /Invented|PRIVATE_FIELD/);
