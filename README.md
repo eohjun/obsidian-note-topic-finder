@@ -69,8 +69,7 @@ Content Sources → Note Topic Finder → Permanent Note Topics
 
 In secondbrain, open a writing plan in the dashboard with **Obsidian에서 작성 제안 보기**. The `obsidian://topic-plan?vault=secondbrain&note=<note>` handler takes a URL-encoded, vault-relative Markdown path under `04_Zettelkasten/`. Opening it only shows the source and a topic picker. It checks current body links such as `[[Topic (신규)]]` and `[[Topic]] (신규)`, skipping existing titles including numbered notes. Properties, embeds and folder-qualified targets are excluded.
 
-- **Suggest** sends the selected title, nearby text and titles of the source and its linked notes to the configured permanent-note model once. **Retry** makes another attempt. Charges may apply. Review the AI draft, outline, tags and connections before saving. Switching notes discards pending results.
-- **Create & link** creates a timestamped permanent note with the selected title, a draft callout and links to verified existing notes. It updates only the selected topic’s marked links in the source, preserving aliases. Editing the source or creating the same title invalidates the proposal. If the source update fails after creation, the new note remains and a notice asks you to check the original.
+- **Suggest** sends the selected title, nearby text and titles of the source and its linked notes to the configured permanent-note model once. **Retry** makes another attempt. Charges may apply. The preview shows a question, outline, tags and connections. It never creates a note or changes source links. Switching notes discards pending results.
 
 ## Usage Workflow
 

@@ -308,19 +308,8 @@ function plannedFixture() {
     getAbstractFileByPath: path => files.find(f => f.path === path),
     getMarkdownFiles: () => files,
     read: async f => { assert.equal(f, file); return state.text; },
-    create: async (path, text) => {
-      assert(!vault.getAbstractFileByPath(path));
-      state.writes++;
-      state.created = text;
-      const note = new TFile(path.split('/').pop().slice(0, -3));
-      files.push(note);
-      return note;
-    },
-    process: async (f, update) => {
-      assert.equal(f, file);
-      state.processes++;
-      state.text = update(state.text);
-    },
+    create: async () => { state.writes++; },
+    process: async () => { state.processes++; },
   };
   const app = { vault, metadataCache: {
     getFirstLinkpathDest: name => files.find(f => f.basename === name),
@@ -359,7 +348,6 @@ test('the exact dashboard URI waits for layout and opens one read-only choice wi
   assert.equal(dialogs.length, 1);
   assert.equal(state.active, file);
   assert.deepEqual(dialogs[0].source.plans.map(p => p.title), ['First', '둘째']);
-  assert.equal(dialogs[0].source.plans[1].markers.length, 2);
   state.switch(null);
   assert.equal(plugin.plan, undefined);
   for (const bad of [{ vault: 'investment' }, { path: 'other' }, { note: '../x.md' },
@@ -393,44 +381,59 @@ test('one paid attempt per explicit suggestion, with validated connections and n
   assert.doesNotMatch(JSON.stringify(calls), /PRIVATE_FIELD/);
   assert.deepEqual(draft.connections.map(c => c.reason), ['Source', 'Peer']);
   assert.deepEqual(draft.tags, ['concept/example']);
-  const original = state.text;
-  const created = await api.createPlanned(app, source, plan, draft, () => true);
-  assert.match(created.basename, /^\d{12}(?:\d{2})? 둘째$/);
-  const id = created.basename.split(' ')[0];
-  assert(state.created.startsWith('---\nid: ' + id + '\ncreated: '));
-  assert.match(state.created, /type: permanent\nstatus: draft\ntags: \["concept\/example"\]/);
-  assert.match(state.created, /AI 작성 제안 · 초안/);
-  assert.match(state.created, /\[\[04_Zettelkasten\/Peer\]\] • 관련 개념 — Peer/);
-  assert.doesNotMatch(state.created, /Invented|PRIVATE_FIELD/);
-  assert.equal(state.text, original.replace('둘째 (신규)|alias', created.basename + '|alias')
-    .replace('[[둘째]] (신규)', '[[' + created.basename + ']]'));
-  await assert.rejects(api.createPlanned(app, source, plan, draft, () => true));
-  assert.deepEqual([calls.length, state.writes, state.processes], [2, 1, 1]);
 });
 
-test('reject stale plans and collisions, preserve concurrent edits after creation', async () => {
-  const { api, app, file, files, TFile, state, notices } = plannedFixture();
+test('a successful suggestion ends at the preview, and changing topic restores Suggest', async () => {
+  const { file, state, plugin, calls, dialogs } = plannedFixture();
+  await plugin.onload();
+  state.ready();
+  await state.handle({ note: file.path });
+  plugin.settings.ai.apiKeys.openai = 'fixture';
+  const original = state.text;
+  const elements = [];
+  function element(tag, { text } = {}) {
+    const el = { tag, text, style: {}, selectedIndex: 0, createEl: element,
+      createDiv: () => element('div'), empty() {}, setText(value) { this.text = value; } };
+    elements.push(el);
+    return el;
+  }
+  const modal = dialogs[0];
+  modal.contentEl = element('div');
+  modal.titleEl = element('h2');
+  modal.onOpen();
+  const select = elements.find(el => el.tag === 'select');
+  const action = elements.find(el => el.tag === 'button');
+  const actions = () => elements.filter(el => el.tag === 'button' && el.style.display !== 'none').map(el => el.text);
+  assert.deepEqual(actions(), ['Suggest']);
+  assert(elements.some(el => el.text?.includes('작성 제안만')));
+  await action.onclick({ detail: 1 });
+  assert.deepEqual(actions(), []);
+  assert(elements.some(el => el.text === 'Question'));
+  assert.deepEqual(elements.filter(el => el.tag === 'li').map(el => el.text), ['One', 'Two']);
+  assert.equal(calls.length, 1);
+  select.selectedIndex = 1;
+  select.onchange();
+  assert.deepEqual(actions(), ['Suggest']);
+  state.reply = 'bad output';
+  await action.onclick({ detail: 1 });
+  assert.deepEqual(actions(), ['Retry']);
+  assert.equal(calls.length, 2);
+  assert.equal(state.text, original);
+  assert.deepEqual([state.writes, state.processes], [0, 0]);
+  await plugin.onunload();
+});
+
+test('suggestions reject stale plans and title collisions', async () => {
+  const { api, app, file, files, TFile, state } = plannedFixture();
   const source = await api.readSource(app, file);
-  const draft = { topic: 'Question', points: ['Point'], tags: ['concept/test'],
-    connections: [{ file, path: file.path, reason: 'Reason' }] };
-  const create = (active = true) => api.createPlanned(app, source, source.plans[0], draft, () => active);
-  await assert.rejects(create(false));
+  const check = (active = true) => api.checkPlan(app, source, source.plans[0], () => active);
+  await assert.rejects(check(false));
   files.push(new TFile('202601010001 FIRST'));
-  await assert.rejects(create());
+  await assert.rejects(check());
   files.pop();
   state.text = 'No plans';
-  await assert.rejects(create());
+  await assert.rejects(check());
   state.text = source.text;
   files[0] = new TFile(file.basename);
-  await assert.rejects(create());
-  files[0] = file;
-  assert.equal(state.writes, 0);
-  const process = app.vault.process;
-  app.vault.process = (...args) => { state.text = 'Concurrent edit'; return process(...args); };
-  await create();
-  assert.equal(state.text, 'Concurrent edit');
-  assert.deepEqual([state.writes, state.processes], [1, 1]);
-  assert.match(notices.at(-1), /새 노트는 만들었지만/);
-  await assert.rejects(create());
-  assert.equal(state.writes, 1);
+  await assert.rejects(check());
 });
